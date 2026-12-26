@@ -23,8 +23,9 @@ Your notes stay on your computer, in `~/Library/Application Support/StudyAI` on 
 - Builds a short summary from the most important sentences
 - Makes fill-in-the-blank flashcards and a multiple choice quiz
 - Saves quiz answers and tracks accuracy per concept
+- Estimates how well you know each concept from your quiz answers
 - Schedules flashcard reviews with SM-2 (the algorithm Anki is based on)
-- Ranks what to study next using quiz accuracy, due cards, and how central each concept is
+- Ranks what to study next using estimated knowledge, due cards, and how central each concept is
 - Searches all your notes with BM25 and stemming
 - Explains your top weak concepts with Gemini, using only your notes (optional)
 
@@ -65,6 +66,18 @@ uv run --group desktop pyinstaller --noconfirm --name StudyAI --windowed --paths
 uv run --group desktop pytest
 uv run ruff check .
 ```
+
+## Knowledge estimates
+
+Uses Bayesian Knowledge Tracing (Corbett and Anderson, 1994). Each concept starts at 30%. A right answer moves it up and a wrong one moves it down, so a right first answer gives 65% and a wrong one gives 15%.
+
+The numbers behind it are at the top of `app/knowledge.py`. They're picked by hand, not trained on real students. It doesn't account for forgetting, and each concept only has one quiz question, so treat it as a rough estimate.
+
+```
+uv run python -m eval.knowledge
+```
+
+This compares its predictions to plain accuracy on simulated students. It does better when students learn as they go and worse when they don't.
 
 ## Search eval
 
