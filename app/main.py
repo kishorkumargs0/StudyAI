@@ -2,6 +2,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
+from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -10,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException
 
-from app import db, explain
+from app import db, explain, knowledge
 from app.generate import build_study_set
 from app.priority import rank_priorities
 from app.samples import LECTURES, find
@@ -56,11 +57,12 @@ def library(request: Request):
 
 @app.get("/insights", response_class=HTMLResponse)
 def insights(request: Request):
-    concepts = db.concept_accuracy()
-    attempts = sum(row["attempts"] for row in concepts)
-    correct = sum(row["correct"] for row in concepts)
+    accuracy = db.concept_accuracy()
+    attempts = sum(row["attempts"] for row in accuracy)
+    correct = sum(row["correct"] for row in accuracy)
     due = []
     priorities = []
+    concepts = []
     for lecture in db.list_lectures():
         study = build_study_set(lecture["notes"])
         cards = len(due_cards(lecture["id"], len(study["flashcards"]))[0])
@@ -68,8 +70,16 @@ def insights(request: Request):
             due.append({"lecture": lecture, "cards": cards})
         for row in lecture_priorities(lecture["id"], study):
             priorities.append(dict(row, lecture=lecture))
+        answers = db.concept_answers(lecture["id"])
+        concepts.append(
+            {
+                "lecture": lecture,
+                "assessed": [dict(knowledge.assess(answers[name]), concept=name) for name in sorted(answers)],
+                "unassessed": [row["term"] for row in study["concepts"] if row["term"] not in answers],
+            }
+        )
     priorities.sort(key=lambda row: -row["score"])
-    weak = [row for row in concepts if row["accuracy"] < WEAK_ACCURACY]
+    weak = [row for row in accuracy if row["accuracy"] < WEAK_ACCURACY]
     weak.sort(key=lambda row: (row["accuracy"], -row["attempts"]))
     context = {
         "active": "insights",
@@ -80,7 +90,7 @@ def insights(request: Request):
         "due_total": sum(row["cards"] for row in due),
         "weak": weak,
         "priorities": priorities[:STUDY_NEXT],
-        "concepts": sorted(concepts, key=lambda row: (row["title"], -row["accuracy"])),
+        "concepts": concepts,
     }
     return templates.TemplateResponse(request, "insights.html", context)
 
@@ -193,20 +203,37 @@ def saved_notes(request: Request, lecture_id: int, q: int = -1, pick: int = -1, 
         "explain_error": explain_error,
         "answered": q,
         "pick": pick,
+        "submission": uuid4().hex,
     }
     return templates.TemplateResponse(request, "notes.html", context)
 
 
-@app.post("/notes/{lecture_id}/quiz/{index}")
-def answer_question(request: Request, lecture_id: int, index: int, picked: int = Form(-1)):
+def find_question(lecture_id, index):
     lecture = db.get_lecture(lecture_id)
     if lecture is None:
         raise HTTPException(status_code=404)
     quiz = build_study_set(lecture["notes"])["quiz"]
-    if not 0 <= index < len(quiz) or not 0 <= picked < len(quiz[index]["options"]):
+    if not 0 <= index < len(quiz):
         raise HTTPException(status_code=400)
-    question = quiz[index]
-    db.add_attempt(lecture_id, index, question["concept"], picked, picked == question["answer"])
+    return lecture, quiz[index]
+
+
+@app.get("/notes/{lecture_id}/quiz/{index}", response_class=HTMLResponse)
+def show_question(request: Request, lecture_id: int, index: int):
+    lecture, question = find_question(lecture_id, index)
+    context = {"lecture": lecture, "question": question, "index": index, "pick": -1, "submission": uuid4().hex}
+    return templates.TemplateResponse(request, "quiz_question.html", context)
+
+
+@app.post("/notes/{lecture_id}/quiz/{index}")
+def answer_question(request: Request, lecture_id: int, index: int, picked: int = Form(-1), submission: str = Form("")):
+    lecture, question = find_question(lecture_id, index)
+    if not 0 <= picked < len(question["options"]) or not submission:
+        raise HTTPException(status_code=400)
+    concept = question["concept"]
+    predicted = knowledge.predict_next(db.concept_answers(lecture_id).get(concept, []))
+    db.add_attempt(lecture_id, index, concept, picked, picked == question["answer"], submission, predicted)
+    picked = db.get_attempt(lecture_id, index, submission)["picked"]
     if request.headers.get("HX-Request"):
         context = {"lecture": lecture, "question": question, "index": index, "pick": picked}
         return templates.TemplateResponse(request, "quiz_question.html", context)
@@ -238,7 +265,7 @@ def explain_concept(request: Request, lecture_id: int, concept: str = Form(""), 
 
 
 def lecture_priorities(lecture_id, study):
-    return rank_priorities(study, db.concept_stats(lecture_id), db.card_states(lecture_id))
+    return rank_priorities(study, db.concept_answers(lecture_id), db.card_states(lecture_id))
 
 
 def due_cards(lecture_id, count):

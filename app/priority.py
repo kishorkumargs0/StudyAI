@@ -1,13 +1,16 @@
 from datetime import date
 
+from app.knowledge import assess
+
 WEAKNESS_WEIGHT = 0.5
 REVIEW_WEIGHT = 0.3
 IMPORTANCE_WEIGHT = 0.2
 UNKNOWN = 0.5
+LOW_KNOWLEDGE = 0.5
 
 
-def weakness(attempts, correct):
-    return 1 - correct / attempts if attempts else UNKNOWN
+def weakness(known):
+    return UNKNOWN if known is None else 1 - known
 
 
 def days_overdue(state, today):
@@ -38,7 +41,18 @@ def card_reason(state, today):
     return None
 
 
-def rank_priorities(study, stats, states, today=None):
+def quiz_reasons(quiz):
+    if not quiz["attempts"]:
+        return ["not assessed yet"]
+    reasons = []
+    if quiz["known"] < LOW_KNOWLEDGE:
+        reasons.append("low estimated knowledge")
+    if quiz["correct"] < quiz["attempts"]:
+        reasons.append(f"missed {quiz['attempts'] - quiz['correct']} of {quiz['attempts']}")
+    return reasons
+
+
+def rank_priorities(study, answers, states, today=None):
     today = today or date.today()
     concepts = study["concepts"]
     if not concepts:
@@ -48,11 +62,9 @@ def rank_priorities(study, stats, states, today=None):
     ranked = []
     for concept in concepts:
         term = concept["term"]
-        attempts, correct = stats.get(term, (0, 0))
+        quiz = assess(answers.get(term, []))
         importance = concept["score"] / top
-        reasons = []
-        if attempts and correct < attempts:
-            reasons.append(f"missed {attempts - correct} of {attempts}")
+        reasons = quiz_reasons(quiz)
         need = 0.0
         if term in cards:
             state = states.get(cards[term])
@@ -61,7 +73,7 @@ def rank_priorities(study, stats, states, today=None):
                 reasons.append(card_reason(state, today))
         if importance == 1:
             reasons.append("top concept")
-        score = priority_score(weakness(attempts, correct), need, importance)
-        ranked.append({"concept": term, "score": score, "reasons": reasons})
+        score = priority_score(weakness(quiz["known"]), need, importance)
+        ranked.append({"concept": term, "score": score, "reasons": reasons or ["nothing urgent"], **quiz})
     ranked.sort(key=lambda row: -row["score"])
     return ranked

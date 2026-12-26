@@ -80,6 +80,8 @@ div.option { cursor: default; }
 .stats h3 { margin: 8px 0 0; font-size: 28px; }
 .stat-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--edge); }
 .stat-row:last-child { border-bottom: 0; }
+.stat-detail { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; }
+.stat-group { margin: 16px 0 0; color: var(--ink); font-size: 14px; }
 .weak { color: #ae4436; font-weight: 800; }
 .strong { color: var(--green); font-weight: 800; }
 .priority { min-width: 42px; padding: 6px 10px; border-radius: 999px; background: var(--purple-soft); color: var(--purple-dark); font-weight: 800; text-align: center; }

@@ -73,6 +73,14 @@ def init():
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(lectures)")}
     if "source" not in columns:
         conn.execute("ALTER TABLE lectures ADD COLUMN source TEXT NOT NULL DEFAULT 'pasted notes'")
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(quiz_attempts)")}
+    if "submission" not in columns:
+        conn.execute("ALTER TABLE quiz_attempts ADD COLUMN submission TEXT")
+    if "predicted" not in columns:
+        conn.execute("ALTER TABLE quiz_attempts ADD COLUMN predicted REAL")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS one_answer_per_submission ON quiz_attempts (lecture_id, question, submission)"
+    )
     conn.commit()
     conn.close()
 
@@ -102,14 +110,49 @@ def list_lectures():
     return [dict(row) for row in rows]
 
 
-def add_attempt(lecture_id, question, concept, picked, correct):
+def add_attempt(lecture_id, question, concept, picked, correct, submission=None, predicted=None):
     conn = connect()
     conn.execute(
-        "INSERT INTO quiz_attempts (lecture_id, question, concept, picked, correct) VALUES (?, ?, ?, ?, ?)",
-        (lecture_id, question, concept, picked, int(correct)),
+        """
+        INSERT INTO quiz_attempts (lecture_id, question, concept, picked, correct, submission, predicted)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (lecture_id, question, submission) DO NOTHING
+        """,
+        (lecture_id, question, concept, picked, int(correct), submission, predicted),
     )
     conn.commit()
     conn.close()
+
+
+def get_attempt(lecture_id, question, submission):
+    conn = connect()
+    row = conn.execute(
+        "SELECT * FROM quiz_attempts WHERE lecture_id = ? AND question = ? AND submission = ?",
+        (lecture_id, question, submission),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def quiz_history():
+    conn = connect()
+    rows = conn.execute(
+        "SELECT lecture_id, concept, correct, predicted FROM quiz_attempts ORDER BY answered_at, id"
+    ).fetchall()
+    conn.close()
+    return [dict(row, correct=bool(row["correct"])) for row in rows]
+
+
+def concept_answers(lecture_id):
+    conn = connect()
+    rows = conn.execute(
+        "SELECT concept, correct FROM quiz_attempts WHERE lecture_id = ? ORDER BY answered_at, id", (lecture_id,)
+    ).fetchall()
+    conn.close()
+    answers = {}
+    for row in rows:
+        answers.setdefault(row["concept"], []).append(bool(row["correct"]))
+    return answers
 
 
 def quiz_progress(lecture_id):
@@ -176,19 +219,6 @@ def review_count():
     count = conn.execute("SELECT COUNT(*) FROM flashcard_reviews").fetchone()[0]
     conn.close()
     return count
-
-
-def concept_stats(lecture_id):
-    conn = connect()
-    rows = conn.execute(
-        """
-        SELECT concept, COUNT(*) AS attempts, SUM(correct) AS correct
-        FROM quiz_attempts WHERE lecture_id = ? GROUP BY concept
-        """,
-        (lecture_id,),
-    ).fetchall()
-    conn.close()
-    return {row["concept"]: (row["attempts"], row["correct"]) for row in rows}
 
 
 def get_explanations(lecture_id):

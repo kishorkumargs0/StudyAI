@@ -1,4 +1,12 @@
 {% extends "base.html" %}
+{% macro percent(value) %}{{ (100 * value)|round|int }}%{% endmacro %}
+{% macro knowledge_text(row) %}
+{%- if row.attempts -%}
+Estimated knowledge {{ percent(row.known) }} from {{ row.attempts }} answer{{ "s" if row.attempts != 1 }}, quiz accuracy {{ percent(row.correct / row.attempts) }} ({{ row.correct }}/{{ row.attempts }})
+{%- else -%}
+Not assessed
+{%- endif -%}
+{% endmacro %}
 {% block title %}Insights{% endblock %}
 {% block heading %}Insights{% endblock %}
 {% block subtitle %}How your studying is going.{% endblock %}
@@ -14,7 +22,11 @@
   <h3 style="margin-top:0">Study next</h3>
   {% for row in priorities %}
   <div class="stat-row">
-    <span><b>{{ row.concept }}</b> <span class="muted">{{ row.lecture.title }}{% if row.reasons %} &nbsp;|&nbsp; {{ row.reasons|join(", ") }}{% endif %}</span></span>
+    <span>
+      <b>{{ row.concept }}</b> <span class="muted">{{ row.lecture.title }}</span>
+      <span class="stat-detail">{{ knowledge_text(row) }}</span>
+      <span class="stat-detail">Why: {{ row.reasons|join(", ") }}</span>
+    </span>
     <span class="priority">{{ row.score }}</span>
   </div>
   {% endfor %}
@@ -22,7 +34,7 @@
 {% endif %}
 
 <div class="card">
-  <h3 style="margin-top:0">Weakest topics</h3>
+  <h3 style="margin-top:0">Lowest quiz accuracy</h3>
   {% for row in weak %}
   <div class="stat-row">
     <span><b>{{ row.concept }}</b> <span class="muted">{{ row.title }}</span></span>
@@ -47,12 +59,17 @@
 
 {% if concepts %}
 <div class="card">
-  <h3 style="margin-top:0">Accuracy by concept</h3>
-  {% for row in concepts %}
+  <h3 style="margin-top:0">Concept knowledge</h3>
+  <p class="muted">Estimated from your quiz answers in order. It's a model's guess, not a test score. Flashcard ratings don't change it, and it doesn't drop over time.</p>
+  {% for group in concepts %}
+  <h4 class="stat-group">{{ group.lecture.title }}</h4>
+  {% for row in group.assessed %}
   <div class="stat-row">
-    <span><b>{{ row.concept }}</b> <span class="muted">{{ row.title }}</span></span>
-    <span class="{{ 'weak' if row.accuracy < 0.75 else 'strong' }}">{{ row.correct }}/{{ row.attempts }}</span>
+    <span><b>{{ row.concept }}</b> <span class="stat-detail">{{ knowledge_text(row) }}</span></span>
+    <span class="{{ 'weak' if row.known < 0.5 else 'strong' }}">{{ percent(row.known) }}</span>
   </div>
+  {% endfor %}
+  {% if group.unassessed %}<p class="muted">Not assessed: {{ group.unassessed|join(", ") }}</p>{% endif %}
   {% endfor %}
 </div>
 {% endif %}
